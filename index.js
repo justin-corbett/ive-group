@@ -25,7 +25,7 @@ gsap.ticker.add((time) => {
 gsap.ticker.lagSmoothing(0);
 
 
-/*
+
 // Page refresh on resize
 const breakpoints = [479, 767, 991, 1239, 1439, 1919];
 
@@ -50,7 +50,7 @@ window.addEventListener('resize', function () {
     window.location.reload();
   }
 });
-*/
+
 
 
 // Footer back to top botton
@@ -62,26 +62,53 @@ document.querySelector('.text-link.is-back_to_top').addEventListener('click', fu
 
 // GSAP Horizontal Scroll – Desktop
 $(document).ready(function () {
-    loaderOnPageLoad().then(() => {
-        // Use gsap.delayedCall to introduce a slight delay
-        gsap.delayedCall(0, () => { // Adjust the delay as needed
-            if ($(window).width() > 991) {
-                setTrackHeights(); // Set heights before initializing ScrollTrigger
-                let tlMain = gsap.timeline({
-                    scrollTrigger: {
-                        trigger: ".section-height",
-                        start: "top top",
-                        end: "98% bottom",
-                        scrub: 1,
-                    },
-                })
-                .to(".track", { 
-                    xPercent: -100, 
-                    ease: "none",
-                });
-            }
-        });
-    });
+  loaderOnPageLoad().then(() => {
+
+    if ($(window).width() > 991) {
+
+      setTrackHeights();
+
+      const tlMain = gsap.timeline({
+        scrollTrigger: {
+          trigger: ".section-height",
+          start: "top top",
+          end: "bottom bottom",
+          scrub: 1,
+        }
+      });
+
+      tlMain.to(".track", {
+        xPercent: -100,
+        ease: "none",
+      });
+      
+      // inner animation tied to horizontal scroll
+      gsap.to(".h_scroll-content-wrap", {
+        color: "#ffffff",
+        ease: "none",
+        scrollTrigger: {
+          trigger: ".pixelated-scroll-transition.is-fullscreen",
+          start: "bottom+=2000px bottom",
+          end: "bottom+=2000px top",
+          scrub: true,
+        }
+      });
+
+      // inner animation tied to horizontal scroll
+      gsap.to(".timeline-svg", {
+        color: "#ffffff",
+        ease: "none",
+        scrollTrigger: {
+          trigger: ".pixelated-scroll-transition.is-fullscreen",
+          start: "bottom+=2000px bottom",
+          end: "bottom+=2000px top",
+          scrub: true,
+        }
+      });
+      
+    }
+
+  });
 });
 
 // Optional - Set sticky section heights based on inner content width
@@ -2349,45 +2376,45 @@ $(document).ready(function() {
 
 // GSAP timeline function for pageload
 function loaderOnPageLoad() {
-  // Create a GSAP timeline
+
+  lenis.scrollTo("#top", {
+    duration: 1,
+    force: true
+  });
+
   let tl = gsap.timeline();
 
-  // Add animations to the timeline
   tl.to(".logo-loader", {
       y: "0%",
       duration: 0.4,
       delay: 0.2,
-      ease: 'power1.out',
+      ease: "power1.out",
     })
     .to(".loader_background-gradient-1", {
       y: "-100%",
       duration: 1.5,
       delay: 0.4,
-      ease: 'power2.out',
+      ease: "power2.out",
     })
     .to(".loader_background-gradient-2", {
       y: "-100%",
       duration: 1.5,
-      delay: 0,
-      ease: 'power2.out',
+      ease: "power2.out",
     }, "<+0.2")
     .to(".loader_background-gradient-3", {
       y: "-100%",
       duration: 1.5,
-      delay: 0,
-      ease: 'power2.out',
+      ease: "power2.out",
     }, "<+0.2")
     .to(".loader_background-gradient-4", {
       y: "-100%",
       duration: 1.5,
-      delay: 0,
-      ease: 'power2.out',
+      ease: "power2.out",
     }, "<+0.2")
     .to(".loader_background", {
       y: "-100%",
       duration: 1.5,
-      delay: 0,
-      ease: 'power2.out',
+      ease: "power2.out",
       onComplete: () => {
         gsap.set(".loader", { display: "none" });
       }
@@ -2395,15 +2422,14 @@ function loaderOnPageLoad() {
     .to(".logo-loader", {
       y: "-100%",
       duration: 0.2,
-      delay: 0,
-      ease: 'power1.out',
+      ease: "power1.out",
     }, "<")
     .add(() => {
       ScrollTrigger.refresh(true);
       lenis.start();
     }, "<+0.2")
     .add(() => {
-      pageTitleSplitText.play(); // Play the SplitText animation
+      pageTitleSplitText.play();
       pageTitleSecondarySplitText.play();
     }, "<+0.2")
     .add(() => {
@@ -2414,7 +2440,6 @@ function loaderOnPageLoad() {
       heroTertiaryAnimation.play();
     }, "<+0.2");
 
-  // Return the timeline
   return tl;
 }
 
@@ -2475,10 +2500,10 @@ $(document).ready(function () {
 // Loader And Page Transition End
 
 
-
+/*
 // Scroll to top on page refresh
 document.addEventListener("DOMContentLoaded", function() {
-    const scrollTopButton = document.querySelector('.scroll-top');
+    const scrollTopButton = document.querySelector('text-link.is-back_to_top');
     
     if (scrollTopButton) {
       const clickEvent = new Event('click');
@@ -2487,7 +2512,7 @@ document.addEventListener("DOMContentLoaded", function() {
       
     }
 });
-
+*/
 
 // GSAP FLIP – Home page video
 if (window.location.pathname === "/" || window.location.pathname === "/index.html") {
@@ -2542,6 +2567,62 @@ if (window.location.pathname === "/" || window.location.pathname === "/index.htm
       });
   });
 }
+
+// GSAP FLIP – 105 IVE Hero Video
+if (window.location.pathname.includes("/celebrating-105-years-of-ive-group")) {
+    window.addEventListener("DOMContentLoaded", (event) => {
+      
+      // SETUP ELEMENTS
+      let zoneEl = $("[js-scrollflip-element='zone']"),
+        targetEl = $("[js-scrollflip-element='target']").first();
+
+      // SETUP TIMELINE
+      let tl;
+      function createTimeline() {
+        if (tl) {
+          tl.kill();
+          gsap.set(targetEl, { clearProps: "all" });
+        }
+        tl = gsap.timeline({
+          scrollTrigger: {
+            trigger: zoneEl.first(),
+            start: "top 25%",
+            endTrigger: zoneEl.last(),
+            end: "bottom bottom",
+            scrub: true
+          }
+        });
+        zoneEl.each(function (index) {
+          let nextZoneEl = zoneEl.eq(index + 1);
+          if (nextZoneEl.length) {
+            let nextZoneDistance =
+              nextZoneEl.offset().top + nextZoneEl.innerHeight() / 2;
+            let thisZoneDistance = $(this).offset().top + $(this).innerHeight() / 2;
+            let zoneDifference = nextZoneDistance - thisZoneDistance;
+            tl.add(
+              Flip.fit(targetEl[0], nextZoneEl[0], {
+                duration: zoneDifference,
+                ease: "power1.inOut",
+                props: ["borderRadius"],
+              })
+            );
+          }
+        });
+      }
+      createTimeline();
+
+      // SETUP RESIZE
+      let resizeTimer;
+      window.addEventListener("resize", function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () {
+          createTimeline();
+        }, 250);
+      });
+  });
+}
+
+
 
 // GSAP FLIP – Built To Connect
 if (window.location.pathname.includes("/marketing/built-to-connect"))  {
@@ -5212,3 +5293,421 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 
+
+
+// 105 Image Slideshow
+function initImageCycle() {
+  document.querySelectorAll("[data-image-cycle]").forEach(cycleElement => {
+    const items = cycleElement.querySelectorAll("[data-image-cycle-item]");
+    if (items.length < 2) return;
+
+    let currentIndex = 0;
+    let intervalId;
+
+    // Get optional custom duration (in seconds), fallback to 2000ms
+    const attrValue = cycleElement.getAttribute("data-image-cycle");
+    const duration = attrValue && !isNaN(attrValue) ? parseFloat(attrValue) * 1000 : 2000;
+    const isTwoItems = items.length === 2;
+
+    // Initial state
+    items.forEach((item, i) => {
+      item.setAttribute("data-image-cycle-item", i === 0 ? "active" : "not-active");
+    });
+
+    function cycleImages() {
+      const prevIndex = currentIndex;
+      currentIndex = (currentIndex + 1) % items.length;
+
+      items[prevIndex].setAttribute("data-image-cycle-item", "previous");
+
+      if (!isTwoItems) {
+        setTimeout(() => {
+          items[prevIndex].setAttribute("data-image-cycle-item", "not-active");
+        }, duration);
+      }
+
+      items[currentIndex].setAttribute("data-image-cycle-item", "active");
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !intervalId) {
+        intervalId = setInterval(cycleImages, duration);
+      } else {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    }, { threshold: 0 });
+
+    observer.observe(cycleElement);
+  });
+}
+
+// Initialize Image Cycle
+document.addEventListener('DOMContentLoaded', function() {
+  initImageCycle();
+});
+
+
+
+
+// Grid Transition 105
+function initPixelatedScrollTransition() {
+  
+  // Defaults — edit these to change fallbacks if no data-attribute is added
+  const defaultColumns = 12;
+  const defaultRows = 6;
+  const defaultMode = "cover";
+  const defaultScrollStart = { cover: "bottom bottom", reveal: "top bottom" };
+  const defaultScrollEnd = { cover: "bottom top", reveal: "top center" };
+  const defaultScrub = 0.3;
+  const defaultPixelDuration = 0.1;
+  const defaultStaggerAmount = 1.5;
+
+  // Class names applied to generated elements
+  const panelClass = "pixelated-scroll-transition__panel";
+  const columnClass = "pixelated-scroll-transition__col";
+  const pixelClass = "pixelated-scroll-transition__pixel";
+
+  // Breakpoints
+  const breakpoints = {
+    mobile: "(max-width: 478px)",
+    landscape: "(max-width: 767px)",
+    tablet: "(max-width: 991px)",
+  };
+
+  const instances = [];
+  let mm = null;
+
+  function getColumns(wrapper) {
+    const base = parseInt(wrapper.dataset.columns, 10) || defaultColumns;
+
+    if (window.matchMedia(breakpoints.mobile).matches) {
+      return parseInt(wrapper.dataset.columnsMobile, 10) || Math.max(4, Math.round(base * 0.4));
+    }
+    if (window.matchMedia(breakpoints.landscape).matches) {
+      return parseInt(wrapper.dataset.columnsLandscape, 10) || Math.max(6, Math.round(base * 0.6));
+    }
+    if (window.matchMedia(breakpoints.tablet).matches) {
+      return parseInt(wrapper.dataset.columnsTablet, 10) || Math.max(8, Math.round(base * 0.75));
+    }
+    return base;
+  }
+
+  function getMode(wrapper) {
+    return wrapper.dataset.mode === "reveal" ? "reveal" : defaultMode;
+  }
+
+  function getRows(wrapper) {
+    const direction = wrapper.dataset.direction || "vertical";
+
+    // More rows for horizontal wipes
+    if (direction === "horizontal") {
+      return parseInt(wrapper.dataset.rows, 10) || 24;
+    }
+
+    const base = parseInt(wrapper.dataset.rows, 10) || defaultRows;
+
+    if (window.matchMedia(breakpoints.mobile).matches) {
+      return parseInt(wrapper.dataset.rowsMobile, 10) || base;
+    }
+    if (window.matchMedia(breakpoints.landscape).matches) {
+      return parseInt(wrapper.dataset.rowsLandscape, 10) || base;
+    }
+    if (window.matchMedia(breakpoints.tablet).matches) {
+      return parseInt(wrapper.dataset.rowsTablet, 10) || base;
+    }
+
+    return base;
+  }
+
+  function getScrollStart(wrapper, mode) {
+    let start = wrapper.dataset.scrollStart || defaultScrollStart[mode];
+
+    const delay = wrapper.dataset.scrollDelay;
+
+    if (delay) {
+      const [triggerPos, viewportPos] = start.split(" ");
+      start = `${triggerPos}+=${delay} ${viewportPos}`;
+    }
+
+    return start;
+  }
+
+  function getScrollEnd(wrapper, mode) {
+    let end = wrapper.dataset.scrollEnd || defaultScrollEnd[mode];
+
+    const delay = wrapper.dataset.scrollDelay;
+
+    if (delay) {
+      const [triggerPos, viewportPos] = end.split(" ");
+      end = `${triggerPos}+=${delay} ${viewportPos}`;
+    }
+
+    return end;
+  }
+
+  function createCol() {
+    const col = document.createElement("div");
+    col.classList.add(columnClass);
+    col.setAttribute("data-pixelated-scroll-column", "");
+    return col;
+  }
+
+  function createPixel() {
+    const pixel = document.createElement("div");
+    pixel.classList.add(pixelClass);
+    pixel.setAttribute("data-pixelated-scroll-pixel", "");
+    return pixel;
+  }
+
+  function buildGrid(wrapper, cols, rows) {
+    const panel = document.createElement("div");
+    panel.classList.add(panelClass);
+    panel.setAttribute("data-pixelated-scroll-panel", "");
+
+    if (wrapper.dataset.fullscreen === "true") {
+        panel.classList.add("is-fullscreen");
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    const gradient =
+      wrapper.dataset.pixelGradient ||
+      `
+        radial-gradient(at 100% 0%, hsla(256,91%,61%,1) 0%, transparent 100%),
+        radial-gradient(at 100% 100%, hsla(256,91%,61%,1) 0%, transparent 100%),
+        hsla(275,90%,24%,1)
+    `;
+
+    for (let c = 0; c < cols; c++) {
+      const col = createCol();
+
+      for (let r = 0; r < rows; r++) {
+        const pixel = createPixel();
+
+        // Give every pixel the same gradient
+        pixel.style.background = gradient;
+
+        // Stretch the gradient across the entire grid
+        pixel.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
+
+        // Position each pixel to show its section of the gradient
+        pixel.style.backgroundPosition = `${
+          (c / Math.max(cols - 1, 1)) * 100
+        }% ${
+          (r / Math.max(rows - 1, 1)) * 100
+        }%`;
+
+        pixel.style.backgroundRepeat = "no-repeat";
+
+        col.appendChild(pixel);
+      }
+
+      fragment.appendChild(col);
+    }
+
+    panel.appendChild(fragment);
+    wrapper.appendChild(panel);
+
+    return { panel };
+  }
+
+  function collectCells(panel, cols, rows, mode, direction = "vertical") {
+    const columns = panel.querySelectorAll("[data-pixelated-scroll-column]");
+    const cellData = [];
+
+    for (let r = 0; r < rows; r++) {
+      columns.forEach((col, c) => {
+        const pixel = col.children[r];
+        if (!pixel) return;
+
+        let priority;
+
+        if (direction === "horizontal") {
+          // Right → Left
+          const dist = cols - 1 - c;
+
+          priority =
+            dist * 50 +
+            Math.random() * 300 +
+            Math.sin(r * 0.3) * 30;
+        } else {
+          // Bottom → Top (existing behavior)
+          const dist = rows - 1 - r;
+
+          priority =
+            dist * 50 +
+            Math.random() * 300 +
+            Math.sin(c * 0.3) * 30;
+        }
+
+        cellData.push({
+          element: pixel,
+          priority,
+        });
+      });
+    }
+
+    cellData.sort((a, b) => a.priority - b.priority);
+
+    return cellData.map((d) => d.element);
+  }
+
+  function createAnimation(wrapper, cells, section, mode) {
+    const tl = gsap.timeline({
+      scrollTrigger: {
+        trigger: section,
+        start: getScrollStart(wrapper, mode),
+        end: getScrollEnd(wrapper, mode),
+        scrub: defaultScrub,
+        invalidateOnRefresh: true,
+      },
+    });
+
+    const fromAlpha = mode === "cover" ? 0 : 1;
+    const toAlpha = mode === "cover" ? 1 : 0;
+
+    const panel = wrapper.querySelector("[data-pixelated-scroll-panel]");
+
+    gsap.set(panel,{
+        visibility:"visible"
+    });
+
+    gsap.set(cells, { opacity: fromAlpha });
+
+    tl.to(cells, {
+      opacity: toAlpha,
+      duration: defaultPixelDuration,
+      stagger: { amount: defaultStaggerAmount, from: "start" },
+      ease: "none",
+    });
+
+    return tl;
+  }
+
+  function setupInstance(wrapper) {
+    const section = wrapper.closest("section") || wrapper.parentElement;
+    const cols = getColumns(wrapper);
+    const rows = getRows(wrapper);
+    const mode = getMode(wrapper);
+
+    const direction =
+      wrapper.dataset.direction || "vertical";
+
+    const { panel } = buildGrid(wrapper, cols, rows);
+
+    const cells = collectCells(
+      panel,
+      cols,
+      rows,
+      mode,
+      direction
+    );
+
+    const tl = createAnimation(
+      wrapper,
+      cells,
+      section,
+      mode
+    );
+
+    return { wrapper, tl };
+  }
+
+  function destroyInstance(instance) {
+    if (instance.tl) {
+      instance.tl.scrollTrigger?.kill();
+      instance.tl.kill();
+    }
+    const panel = instance.wrapper.querySelector("[data-pixelated-scroll-panel]");
+    if (panel) panel.remove();
+  }
+
+  function buildAll() {
+    const wrappers = document.querySelectorAll("[data-pixelated-scroll-transition]");
+    wrappers.forEach((wrapper) => {
+      instances.push(setupInstance(wrapper));
+    });
+    ScrollTrigger.refresh();
+  }
+
+  function destroyAll() {
+    instances.forEach(destroyInstance);
+    instances.length = 0;
+  }
+
+  const wrappers = document.querySelectorAll("[data-pixelated-scroll-transition]");
+  if (!wrappers.length) return;
+
+  mm = gsap.matchMedia();
+
+  mm.add(
+    {
+      isDesktop: "(min-width: 992px)",
+      isTablet: "(min-width: 768px) and (max-width: 991px)",
+      isLandscape: "(min-width: 479px) and (max-width: 767px)",
+      isMobile: "(max-width: 478px)",
+      reduceMotion: "(prefers-reduced-motion: reduce)",
+    },
+    (context) => {
+      if (context.conditions.reduceMotion) return;
+
+      buildAll();
+
+      return () => {
+        destroyAll();
+      };
+    }
+  );
+}
+
+// Initialize Pixelated Scroll Transition
+document.addEventListener("DOMContentLoaded", () => {
+  initPixelatedScrollTransition();
+});
+
+
+
+// Highlight text on scroll
+
+gsap.registerPlugin(ScrollTrigger, SplitText)
+  
+function initHighlightText(){
+
+  let splitHeadingTargets = document.querySelectorAll("[data-highlight-text]")
+  splitHeadingTargets.forEach((heading) => {
+    
+    const scrollStart = heading.getAttribute("data-highlight-scroll-start") || "top 90%"
+    const scrollEnd = heading.getAttribute("data-highlight-scroll-end") || "center 40%"
+    const fadedValue = heading.getAttribute("data-highlight-fade") || 0.2 // Opacity of letter
+    const staggerValue =  heading.getAttribute("data-highlight-stagger") || 0.1 // Smoother reveal
+    
+    new SplitText(heading, {
+      type: "words, chars",
+      autoSplit: true,
+      onSplit(self) {
+        let ctx = gsap.context(() => {
+          let tl = gsap.timeline({
+            scrollTrigger: {
+              scrub: true,
+              trigger: heading, 
+              start: scrollStart,
+              end: scrollEnd,
+            }
+          })
+          tl.from(self.chars,{
+            autoAlpha: fadedValue,
+            stagger: staggerValue,
+            ease: "linear"
+          })
+        });
+        return ctx; // return our animations so GSAP can clean them up when onSplit fires
+      }
+    });    
+  });
+}
+
+// Initialize Highlight Text on Scroll
+document.addEventListener("DOMContentLoaded", () =>{
+  initHighlightText();
+});
