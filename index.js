@@ -770,14 +770,14 @@ $(".button-white").each(function (index, element) {
 // GSAP home hero text fade
 $(".scroll-track.is-home_hero").each(function (index) {
     let triggerElement = $(this);
-    let targetElement = $(".home-hero-content-wrapper");
+    let targetElement = $(".home-hero_video");
   
     let tl = gsap.timeline({
       scrollTrigger: {
         trigger: triggerElement,
         // trigger element - viewport
         start: "top top",
-        end: "bottom 50%",
+        end: "bottom bottom",
         scrub: 1,
       },
     });
@@ -3012,6 +3012,25 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }, 200); // Reduce delay
 });
+
+// Finsweet List – recalculate ScrollTrigger positions after filtering
+// Filtering moves CMS items up the page, but the split-text reveal triggers keep
+// their old (pre-filter) start positions, so the lines stay hidden. Refreshing
+// recalculates them and fires the reveal for any item that's now in/above view.
+window.FinsweetAttributes = window.FinsweetAttributes || [];
+window.FinsweetAttributes.push([
+  'list',
+  (listInstances) => {
+    listInstances.forEach((listInstance) => {
+      listInstance.addHook('afterRender', (items) => {
+        requestAnimationFrame(() => {
+          setTimeout(() => ScrollTrigger.refresh(), 50);
+        });
+        return items;
+      });
+    });
+  },
+]);
 
 
 // Sub-title Waymaker – Fade In
