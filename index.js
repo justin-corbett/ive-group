@@ -1561,6 +1561,7 @@ $(document).ready(function () {
         $('.nav-search-wrap').on('click', function () {
             $(this).addClass('is-active'); // add the active class
             $('.nav-link-icon-wrap.is-search').addClass('is-disabled');
+            $('.nav-link.is-search').addClass('is-hidden'); // fade out 'Search' label while open
             // Focus straight away so early keystrokes aren't lost, then again
             // after Webflow has finished closing any open dropdown
             focusSearchInput();
@@ -1623,8 +1624,12 @@ $(document).ready(function () {
                 // Disable search text and icon
                 $('.nav-link-icon-wrap.is-search').addClass('is-disabled');
             } else {
-                // Restore nav item
-                $('.nav-link.is-search').removeClass('is-hidden');
+                // Restore nav item and search icon – but keep them hidden/disabled
+                // while desktop search is still open
+                if (!$('.nav-search-wrap').hasClass('is-active')) {
+                    $('.nav-link.is-search').removeClass('is-hidden');
+                    $('.nav-link-icon-wrap.is-search').removeClass('is-disabled');
+                }
 
                 // Show the tags
                 $('.search-tags-wrap').addClass('is-active');
@@ -1634,9 +1639,6 @@ $(document).ready(function () {
 
                 // Hide results container
                 $('.c_search_results-container').removeClass('is-active');
-
-                // Activate search text and icon
-                $('.nav-link-icon-wrap.is-search').removeClass('is-disabled');
             }
       });
 
