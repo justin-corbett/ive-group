@@ -1552,15 +1552,32 @@ $(document).ready(function() {
 $(document).ready(function () {
     if ($(window).width() > 991) {
 
+        const focusSearchInput = () => {
+            const input = document.querySelector('.c_search_input');
+            if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+        };
+
         // When the search toggle is clicked
         $('.nav-search-wrap').on('click', function () {
             $(this).addClass('is-active'); // add the active class
             $('.nav-link-icon-wrap.is-search').addClass('is-disabled');
-            // Give Webflow a tiny delay to register the dropdown open
-            setTimeout(() => {
-                $('.c_search_input').focus();
-            }, 10); // 10ms is enough
+            // Focus straight away so early keystrokes aren't lost, then again
+            // after Webflow has finished closing any open dropdown
+            focusSearchInput();
+            setTimeout(focusSearchInput, 10);
         });
+
+        // While search is open, send any typing to the search input – if focus
+        // was lost (or hadn't landed yet) keystrokes would otherwise go nowhere,
+        // leaving the 'Search' label visible and no results triggered
+        document.addEventListener('keydown', function (e) {
+            if (!document.querySelector('.nav-search-wrap.is-active')) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.key.length !== 1 && e.key !== 'Backspace') return;
+            const active = document.activeElement;
+            if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
+            focusSearchInput(); // focusing during keydown lets this key land in the input
+        }, true);
 
         // Optional: prevent clicks inside search from closing dropdown
         $(document).on('pointerdown', '.c_search_component, .c_search_input', function (e) {
