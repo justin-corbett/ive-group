@@ -24,6 +24,1346 @@ gsap.ticker.add((time) => {
 // Disable lag smoothing in GSAP to prevent any delay in scroll animations
 gsap.ticker.lagSmoothing(0);
 
+// ————————— GALLERY PAGE ————————— //
+// Filters, video previews, masonry grid and lightbox. Moved here from the Gallery page's
+// custom code in Webflow. Only runs on pages with a [data-gallery] element, and does nothing
+// while the old page script is still there (it defines a global createLightbox).
+(() => {
+  if (!document.querySelector('[data-gallery]')) return;
+  if (typeof window.createLightbox === 'function') return;
+
+  // Scale the clicked image/video into the lightbox on mobile & tablet too (true), or just fade it in (false)
+  const FLIP_ON_MOBILE = false;
+
+  // Poster images: Webflow can't bind an image field to a video attribute, so each CMS item
+  // contains a hidden <img class="poster-src"> (bound to the image field) and we copy its
+  // URL onto the <video> as poster (grid preview + lightbox/Plyr).
+  window.applyVideoPosters = function () {
+    // Grid preview videos only. Lightbox (Plyr) videos deliberately get no poster:
+    // the preview video keeps playing on top until the full video is ready.
+    document.querySelectorAll('video.gallery-video-preview').forEach(v => {
+      let url = v.getAttribute('poster');
+      if (!url) {
+        const item = v.closest('.w-dyn-item') || v.closest('[data-lightbox="item"]');
+        // Use the existing (hidden-for-videos) item image as the poster
+        const img = item && (
+          item.querySelector('img.gallery-item__img') ||  // grid item
+          item.querySelector('img.lightbox-img') ||       // lightbox item
+          item.querySelector('img.poster-src')
+        );
+        url = img && (img.getAttribute('src') || img.currentSrc);
+        // Ignore Webflow's default/placeholder image shown when the CMS image field is empty.
+        // Add any other default image filenames to POSTER_IGNORE (matched anywhere in the URL).
+        const POSTER_IGNORE = ['placeholder'];
+        const isDefault = url && POSTER_IGNORE.some(s => url.toLowerCase().includes(s.toLowerCase()));
+        if (url && !isDefault) {
+          v.setAttribute('poster', url);
+          v.setAttribute('data-poster', url);
+        } else {
+          url = null;
+        }
+      }
+      // Also paint the image as the video's own background. Safari does not show the poster
+      // again after a reload(), so without this there is a blank gap until the video plays.
+      if (url && !v.style.backgroundImage) {
+        v.style.backgroundImage = 'url("' + url + '")';
+        v.style.backgroundSize = getComputedStyle(v).objectFit === 'contain' ? 'contain' : 'cover';
+        v.style.backgroundPosition = 'center';
+        v.style.backgroundRepeat = 'no-repeat';
+      }
+    });
+  };
+  window.applyVideoPosters();
+
+  // iOS Safari drops the video decoder of other videos when the lightbox video plays, which
+  // leaves the grid previews black (they report playing but render nothing). After the
+  // lightbox closes: reload the previews that are on screen now, and flag the rest so they
+  // reload as soon as they scroll into view.
+  window.refreshGridPreviews = function () {
+    window.applyVideoPosters(); // restores backgrounds that closing the lightbox cleared
+    document.querySelectorAll('video.gallery-video-preview').forEach(v => {
+      if (!v.getAttribute('src')) return;
+      const r = v.getBoundingClientRect();
+      const nearView = r.width > 0 && r.bottom > -300 && r.top < window.innerHeight + 300;
+      if (nearView) {
+        try { v.load(); } catch (e) {}
+        v.muted = true;
+        v.play().catch(() => {});
+      } else {
+        v.setAttribute('data-stale', '1');
+      }
+    });
+  };
+
+  window.FinsweetAttributes ||= [];
+  window.FinsweetAttributes.push([
+    'list',
+    (listInstances) => {
+      const [listInstance] = listInstances;
+
+      const clearBtn    = document.querySelector('[fs-list-element="clear"]');
+      const filtersForm = document.querySelector('[fs-list-element="filters"]');
+
+      const isFilterActive = () =>
+        Array.from(filtersForm.querySelectorAll('input, select, textarea'))
+          .some(ctrl =>
+            (ctrl.type === 'checkbox' || ctrl.type === 'radio')
+              ? ctrl.checked
+              : ctrl.value.trim() !== ''
+          );
+
+      const toggleClear = () => {
+        if (clearBtn) {
+          clearBtn.style.display = isFilterActive() ? 'block' : 'none';
+        }
+      };
+
+      toggleClear();
+      filtersForm.addEventListener('change', toggleClear);
+
+      // Play grid preview videos only while in (or just about to enter) the viewport
+      const previewObserver = new IntersectionObserver(entries => {
+        entries.forEach(({ target: v, isIntersecting }) => {
+          if (!v.getAttribute('src')) return;
+
+          if (isIntersecting) {
+            v.muted = true;
+            v.setAttribute('playsinline', '');
+            // Reload if it errored earlier, or was flagged stale after the lightbox closed
+            if (v.hasAttribute('data-stale')) {
+              v.removeAttribute('data-stale');
+              try { v.load(); } catch (e) {}
+            } else if (v.error || v.networkState === 3) {
+              try { v.load(); } catch (e) {}
+            }
+            v.play().catch(() => {});
+          } else if (!v.paused && v.getAttribute('data-lightbox') !== 'original') {
+            // (a preview currently flipped into the lightbox keeps playing)
+            v.pause();
+          }
+        });
+      }, {
+        rootMargin: '300px 0px', // start 300px before entering, pause 300px after leaving
+        threshold: 0
+      });
+
+      // observe() is idempotent, so calling this repeatedly is safe
+      const observePreviews = () => {
+        window.applyVideoPosters();
+        document.querySelectorAll('.gallery-video-preview').forEach(v => previewObserver.observe(v));
+      };
+      observePreviews(); // initial load
+
+      listInstance.addHook('afterRender', items => {
+        toggleClear();
+
+        // After a page/filter change, (re)observe previews. They play when near the
+        // viewport and pause when they leave; hidden ones from other pages stay paused.
+        // Masonry/pagination can finish laying out a moment later; observe() is idempotent
+        [100, 400, 1000].forEach(ms => setTimeout(observePreviews, ms));
+
+        return items;
+      });
+    },
+  ]);
+
+  // Masonry Grid
+  function initMasonryGrid() {
+    document.querySelectorAll('[data-masonry-list]').forEach(container => {
+      const shuffle = container.dataset.masonryShuffle !== 'false';
+      let cols, gapPx, colHeights;
+
+      // Take columns and gaps from CSS
+      const getVars = () => {
+        const cs = getComputedStyle(container);
+        cols = parseInt(cs.getPropertyValue('--masonry-col'));
+        const rawGap = cs.getPropertyValue('--masonry-gap').trim();
+
+        if (rawGap.endsWith('px')) {
+          gapPx = parseFloat(rawGap);
+        } else if (rawGap.endsWith('em')) {
+          gapPx = parseFloat(rawGap) * parseFloat(cs.fontSize);
+        } else if (rawGap.endsWith('rem')) {
+          gapPx = parseFloat(rawGap) * parseFloat(getComputedStyle(document.documentElement).fontSize);
+        } else {
+          gapPx = parseFloat(rawGap);
+        }
+      };
+
+      // Set the layout
+      const layout = () => {
+        getVars();
+        const wCalc = `(100% - ${(cols - 1)}*var(--masonry-gap)) / ${cols}`;
+        colHeights = Array(cols).fill(0);
+        container.style.position = 'relative';
+        const items = Array.from(container.children);
+
+        items.forEach(el => {
+          el.style.position = 'absolute';
+          el.style.width = `calc(${wCalc})`;
+        });
+
+        items.forEach((el, i) => {
+          const h = el.offsetHeight;
+          const idx = shuffle ? colHeights.indexOf(Math.min(...colHeights)) : (i % cols);
+          el.style.top  = `${colHeights[idx]}px`;
+          el.style.left = `calc(${wCalc}*${idx} + var(--masonry-gap)*${idx})`;
+          colHeights[idx] += h + gapPx;
+        });
+
+        container.style.height = `${Math.max(...colHeights)}px`;
+      };
+
+      // Debounce function to use on resize
+      const debounce = (fn, delay) => {
+        let t;
+        return () => {
+          clearTimeout(t);
+          t = setTimeout(fn, delay);
+        };
+      };
+
+      const onResize = debounce(layout, 100);
+      window.addEventListener('resize', onResize);
+
+      // Return promise if images are loaded
+      const imgLoad = () => {
+        const imgs = container.querySelectorAll('img');
+        return Promise.all(Array.from(imgs).map(img =>
+          img.complete ? Promise.resolve() : new Promise(r => img.addEventListener('load', r, { once: true }))
+        ));
+      };
+
+      // When images are ready, set the layout
+      imgLoad().then(layout);
+
+      // Constructor with destroy and recalc function
+      container._masonry = {
+        recalc: () => imgLoad().then(layout),
+        destroy: () => {
+          window.removeEventListener('resize', onResize);
+          const items = Array.from(container.children);
+          items.forEach(el => {
+            el.style.position =
+            el.style.width =
+            el.style.top =
+            el.style.left = '';
+          });
+          container.style.position =
+          container.style.height = '';
+        }
+      };
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    initMasonryGrid();
+  });
+
+  // Lightbox
+  gsap.defaults({
+    ease: "power4.inOut",
+    duration: 0.8,
+  });
+
+  function createLightbox(container, {
+    onStart,
+    onOpen,
+    onClose,
+    onCloseComplete
+  } = {}) {
+
+    // Get only visible triggers (not hidden by filters)
+    const allTriggers = container.querySelectorAll('[data-lightbox="trigger"]');
+    const allItems    = container.querySelectorAll('[data-lightbox="item"]');
+
+    const visibleTriggers = Array.from(allTriggers).filter(trigger => {
+      const galleryItem = trigger.closest('.gallery-grid__item');
+      if (!galleryItem) return true; // If no gallery item wrapper, assume visible
+
+      const style = window.getComputedStyle(galleryItem);
+      return style.display !== 'none';
+    });
+
+    // Get corresponding lightbox items for visible triggers ensuring 1:1 mapping
+    const usedItemIndexes = new Set();
+
+
+    let combined = visibleTriggers.map((trigger, visibleIndex) => {
+      // Prefer video over img, or get visible element (not w-condition-invisible)
+      let triggerMediaEl = trigger.querySelector('video:not(.w-condition-invisible)') ||
+                           trigger.querySelector('img:not(.w-condition-invisible)') ||
+                           trigger.querySelector('video') ||
+                           trigger.querySelector('img');
+
+
+      // Priority matching: data-slug (for videos) > data-flip-id > src
+      const triggerSlug = triggerMediaEl?.dataset?.slug || '';
+      const triggerFlipId = triggerMediaEl?.dataset?.flipId || '';
+      const triggerSrc = triggerMediaEl?.src || '';
+
+      // Try to find the first not-yet-used item that matches
+      let matchIndex = -1;
+      let matchReason = 'NO_MATCH';
+
+
+      Array.from(allItems).some((item, idx) => {
+        if (usedItemIndexes.has(idx)) return false;
+
+        // Prefer video over img, or get visible element (not w-condition-invisible)
+        const itemMediaEl = item.querySelector('video:not(.w-condition-invisible)') ||
+                            item.querySelector('img:not(.w-condition-invisible)') ||
+                            item.querySelector('video') ||
+                            item.querySelector('img');
+
+        const itemSlug = itemMediaEl?.dataset?.slug || '';
+        const itemFlipId = itemMediaEl?.dataset?.flipId || '';
+        const itemSrc = itemMediaEl?.src || '';
+
+        // Extract slug from the item's link href (e.g., "/gallery/video---brand-activations---aesop" -> "video---brand-activations---aesop")
+        const itemLink = item.querySelector('a[href*="/gallery/"]');
+        const itemHrefSlug = itemLink ? itemLink.getAttribute('href').split('/gallery/')[1] : '';
+
+        // Match by data-slug first (from video element)
+        if (triggerSlug && itemSlug && triggerSlug === itemSlug) {
+          matchIndex = idx;
+          matchReason = 'MATCHED_BY_SLUG';
+          return true;
+        }
+
+        // Match by href slug (for videos where lightbox doesn't have data-slug on video element)
+        if (triggerSlug && itemHrefSlug && triggerSlug === itemHrefSlug) {
+          matchIndex = idx;
+          matchReason = 'MATCHED_BY_HREF_SLUG';
+          return true;
+        }
+
+        // Then try data-flip-id
+        if (triggerFlipId && itemFlipId && triggerFlipId === itemFlipId) {
+          matchIndex = idx;
+          matchReason = 'MATCHED_BY_FLIP_ID';
+          return true;
+        }
+
+        // Finally try src
+        if (triggerSrc && itemSrc && triggerSrc === itemSrc) {
+          matchIndex = idx;
+          matchReason = 'MATCHED_BY_SRC';
+          return true;
+        }
+
+        return false;
+      });
+
+      // If no match found, fallback to the next unused item in order
+      if (matchIndex === -1) {
+        matchIndex = Array.from(allItems).findIndex((_, idx) => !usedItemIndexes.has(idx));
+        matchReason = 'FALLBACK_SEQUENTIAL';
+      }
+
+      const matchingItem = matchIndex !== -1 ? allItems[matchIndex] : null;
+      if (matchIndex !== -1) usedItemIndexes.add(matchIndex);
+
+
+      return matchingItem ? { trigger: trigger, item: matchingItem } : null;
+    }).filter(Boolean);
+
+
+    const sortedVisibleTriggers = combined.map(c => c.trigger);
+    const sortedVisibleItems    = combined.map(c => c.item);
+
+    const elements = {
+      wrapper:        container.querySelector('[data-lightbox="wrapper"]'),
+      triggers:       sortedVisibleTriggers,
+      triggerParents: container.querySelectorAll('[data-lightbox="trigger-parent"]'),
+      items:          sortedVisibleItems,
+      nav:            container.querySelectorAll('[data-lightbox="nav"]'),
+      counter: {
+        current: container.querySelector('[data-lightbox="counter-current"]'),
+        total:   container.querySelector('[data-lightbox="counter-total"]')
+      },
+      buttons: {
+        prev:  container.querySelector('[data-lightbox="prev"]'),
+        next:  container.querySelector('[data-lightbox="next"]'),
+        close: container.querySelector('[data-lightbox="close"]')
+      }
+    };
+
+    // Create our main timeline that will coordinate all animations
+    const mainTimeline = gsap.timeline();
+
+    // Store event listeners so we can remove them later
+    const eventListeners = [];
+
+    // Store Plyr instances
+    const videoPlayers = new Map();
+
+    // Initialize Plyr for all videos in lightbox items
+    function initializeVideoPlayers() {
+      // Posters must be on the <video> before Plyr wraps it
+      if (window.applyVideoPosters) window.applyVideoPosters();
+
+      elements.items.forEach((item, index) => {
+        const video = item.querySelector('video.plyr_video');
+        if (video && !videoPlayers.has(index)) {
+          const player = new Plyr(video, {
+            controls: ['play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen'],
+            loop: { active: true },
+            clickToPlay: true
+          });
+          videoPlayers.set(index, player);
+        }
+      });
+    }
+
+    // Initialize video players
+    initializeVideoPlayers();
+
+    // Add CSS to ensure video controls are always visible in lightbox
+    if (!document.getElementById('lightbox-video-controls-fix')) {
+      const style = document.createElement('style');
+      style.id = 'lightbox-video-controls-fix';
+      style.textContent = `
+        /* Hide Plyr controls by default (list/grid contexts) */
+        .plyr--video .plyr__controls {
+          opacity: 0 !important;
+          pointer-events: none !important;
+          transform: translateY(10px) !important;
+          transition: opacity .2s ease, transform .2s ease !important;
+          z-index: 1000 !important;
+        }
+
+        /* Never show a poster image in the lightbox player: the grid preview video
+           stays on screen until the full video is ready instead */
+        .plyr__poster {
+          display: none !important;
+        }
+
+        /* Ensure Plyr container can layer controls */
+        .plyr--video {
+          position: relative !important;
+          z-index: 1;
+        }
+
+        /* Elevate Webflow embeds and Plyr embed wrapper above overlays */
+        .plyr_embed,
+        .w-embed {
+          position: relative !important;
+          z-index: 1100 !important;
+        }
+
+        /* Make Plyr containers/control surfaces interactive */
+        .plyr,
+        .plyr__controls,
+        .plyr__control,
+        .plyr__progress,
+        .plyr__volume {
+          pointer-events: auto !important;
+          z-index: 1200 !important;
+        }
+
+        /* Disable interaction on overlays that may block hover/click */
+        .plyr_cover,
+        .plyr_pause-trigger {
+          pointer-events: none !important;
+        }
+
+        /* Show controls when hovering the video/player itself (works for poster/video wrapper too) */
+        .plyr:hover .plyr__controls,
+        .plyr.plyr--playing:hover .plyr__controls {
+          opacity: 1 !important;
+          pointer-events: auto !important;
+          transform: translateY(0) !important;
+        }
+
+        /* Show controls when hovering a gallery card in the list view */
+        .lightbox-img__list.w-dyn-items .gallery-grid__item:hover .plyr--video .plyr__controls,
+        .gallery-grid.w-dyn-items .gallery-grid__item:hover .plyr--video .plyr__controls {
+          opacity: 1 !important;
+          pointer-events: auto !important;
+          transform: translateY(0) !important;
+        }
+
+        /* Show controls in lightbox only on hover of the active item */
+        [data-lightbox="item"].is-active:hover .plyr--video .plyr__controls {
+          opacity: 1 !important;
+          pointer-events: auto !important;
+          transform: translateY(0) !important;
+          z-index: 1000 !important;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    // Flag to prevent conflicts during opening/closing
+    let isAnimating = false;
+
+    // Failsafe to reset animation flag if it gets stuck
+    let animationTimeout;
+    function resetAnimationFlag() {
+      clearTimeout(animationTimeout);
+      animationTimeout = setTimeout(() => {
+        if (isAnimating) {
+          isAnimating = false;
+        }
+      }, 5000); // 5 second failsafe
+    }
+
+    // ————————— COUNTER ————————— //
+    if (elements.counter.total) {
+      elements.counter.total.textContent = elements.items.length;
+    }
+
+    // ————————— CLOSE FUNCTION ————————— //
+    function closeLightbox() {
+      if (isAnimating) {
+        return;
+      }
+
+      isAnimating = true;
+      resetAnimationFlag(); // Start failsafe timer
+
+      // Remove outside click listener immediately
+      container.removeEventListener('click', handleOutsideClick);
+
+      // on close callback
+      onClose?.();
+
+      // First, we clear any running animations to prevent conflicts
+      mainTimeline.clear();
+      gsap.killTweensOf([
+        elements.wrapper,
+        elements.nav,
+        elements.triggerParents,
+        elements.items,
+        container.querySelector('[data-lightbox="original"]')
+      ]);
+
+      const tl = gsap.timeline({
+        defaults: { ease: "power2.inOut" },
+        onComplete: () => {
+          elements.wrapper.classList.remove('is-active');
+
+          // Stop all videos when closing - use both our tracked players AND find any playing videos in the DOM
+          videoPlayers.forEach(player => {
+            try {
+              player.pause();
+              player.currentTime = 0;
+            } catch (e) {
+              // console.warn('Failed to stop tracked video player:', e);
+            }
+          });
+
+          // Also stop ANY Plyr video INSIDE THE LIGHTBOX (handles pagination case)
+          // Use container to scope only to lightbox videos, not thumbnail videos
+          container.querySelectorAll('[data-lightbox="wrapper"] .plyr').forEach(plyrContainer => {
+            const plyrInstance = plyrContainer.plyr;
+            if (plyrInstance && typeof plyrInstance.pause === 'function') {
+              try {
+                plyrInstance.pause();
+                plyrInstance.currentTime = 0;
+              } catch (e) {
+                // console.warn('Failed to stop lightbox video player:', e);
+              }
+            }
+          });
+
+          // Also stop any raw HTML5 videos INSIDE THE LIGHTBOX that might be playing
+          container.querySelectorAll('[data-lightbox="wrapper"] video').forEach(video => {
+            if (!video.paused) {
+              try {
+                video.pause();
+                video.currentTime = 0;
+              } catch (e) {
+                // console.warn('Failed to stop lightbox raw video:', e);
+              }
+            }
+          });
+
+          clearPreviewGhosts();
+
+          // Show all hidden images in lightbox items
+          elements.items.forEach(item => {
+            item.classList.remove('is-active');
+            const lightboxImage = item.querySelector('img');
+            if (lightboxImage) {
+              lightboxImage.style.display = '';
+            }
+            const lightboxVideo = item.querySelector('.plyr_component');
+            if (lightboxVideo) {
+              lightboxVideo.style.display = '';
+              lightboxVideo.style.opacity = '';
+            }
+          });
+
+          // Clear any lingering transform properties on the original image
+          const originalImg = container.querySelector('[data-lightbox="original"]');
+          if (originalImg) { gsap.set(originalImg, { clearProps: "all" }); }
+
+          // Remove the fixed height from the trigger parent
+          const originalParent = container.querySelector('[data-lightbox="original-parent"]');
+          if (originalParent) { originalParent.parentElement.style.removeProperty('height'); }
+
+          // Find the grid, and then re-init the layout
+          const masonryGrid = document.querySelector('[data-masonry-list]');
+          if (masonryGrid && masonryGrid._masonry && typeof masonryGrid._masonry.recalc === 'function') {
+            masonryGrid._masonry.recalc();
+          }
+
+          // on close complete callback
+          onCloseComplete?.();
+
+          // Bring the grid previews back (iOS Safari can leave them black)
+          setTimeout(() => window.refreshGridPreviews && window.refreshGridPreviews(), 150);
+
+          // Restore pointer events state on gallery items after closing
+          document.querySelectorAll('.lightbox-img__item').forEach(el => {
+            el.style.pointerEvents = 'none';
+          });
+
+          // Reset animation flag
+          clearTimeout(animationTimeout); // Clear failsafe timer
+          isAnimating = false;
+        }
+      });
+
+      // First, find and move back the original item
+      const originalItem   = container.querySelector('[data-lightbox="original"]');
+      const originalParent = container.querySelector('[data-lightbox="original-parent"]');
+
+      if (originalItem && originalParent) {
+        // Before moving the item back, clear its transforms
+        gsap.set(originalItem, { clearProps: "all" });
+
+        // Find the button inside the parent to put the image back correctly
+        const originalButton = originalParent.querySelector('[data-lightbox="trigger"]');
+        const homeEl = originalButton || originalParent;
+        // Only re-parent if it was actually moved (desktop scale-up). Re-appending a video that
+        // is already there removes it from the page for a moment, and iOS Safari then leaves
+        // it black. This is why mobile (no scale-up) must not touch it.
+        const wasMoved = originalItem.parentElement !== homeEl;
+        if (wasMoved) homeEl.appendChild(originalItem);
+
+        // Restore the original data-lightbox attribute instead of removing it completely
+        originalParent.setAttribute('data-lightbox', 'trigger-parent');
+        originalItem.removeAttribute('data-lightbox');
+
+        // Make sure a grid preview video is showing and playing again after closing
+        if (originalItem.tagName === 'VIDEO') {
+          requestAnimationFrame(() => {
+            if (window.applyVideoPosters) window.applyVideoPosters();
+            originalItem.style.display = '';
+            originalItem.style.visibility = '';
+            // A video that was moved in the DOM loses its decoder on iOS: reload it
+            if (wasMoved || originalItem.error || originalItem.networkState === 3 || originalItem.readyState === 0) {
+              try { originalItem.load(); } catch (e) {}
+            }
+            originalItem.muted = true;
+            originalItem.play().catch(() => {});
+          });
+        }
+      }
+
+      // Find active slide
+      let activeLightboxSlide = container.querySelector('[data-lightbox="item"].is-active');
+
+      // Return animation
+      tl.to(elements.triggerParents, {
+          autoAlpha: 1,
+          duration: 0.5,
+          overwrite: true
+        })
+        .to(elements.nav, {
+          autoAlpha: 0,
+          y: "1rem",
+          duration: 0.4,
+          stagger: 0
+        }, "<")
+        .to(elements.wrapper, {
+          backgroundColor: "rgba(0,0,0,0)",
+          duration: 0.4
+        }, "<")
+        .to(activeLightboxSlide, {
+          autoAlpha: 0,
+          duration: 0.4,
+        }, "<")
+        .set([elements.items, activeLightboxSlide, elements.triggerParents], { clearProps: "all" });
+
+      // Add this timeline to our main timeline
+      mainTimeline.add(tl);
+    }
+
+    // ————————— CLICK-OUTSIDE FUNCTIONALITY ————————— //
+    function handleOutsideClick(event) {
+      if (event.detail === 0) {
+        return;
+      }
+
+      // Don't allow outside clicks while animating
+      if (isAnimating) {
+        return;
+      }
+
+      const clickedElement = event.target;
+      // Prevent closing when clicking inside the active lightbox item or on UI elements (nav, controls, overlays)
+      const isOutside = !clickedElement.closest(
+        '[data-lightbox="item"].is-active, [data-lightbox="nav"], [data-lightbox="next"], [data-lightbox="prev"], .plyr, .plyr__controls, .plyr__control, .plyr__progress, .plyr__volume, .plyr_cover, .plyr_pause-trigger, .plyr__poster, .plyr__video-wrapper, video'
+      );
+
+      if (isOutside) {
+        closeLightbox();
+      }
+    }
+
+    // ————————— TOGGLE ACTIVE ITEM IN LIGHTBOX ————————— //
+    // Remove any temporary preview overlays and un-hide the lightbox players
+    function clearPreviewGhosts() {
+      container.querySelectorAll('.lightbox-ghost').forEach(g => {
+        // Release the video decoder straight away (iOS Safari allows only a few at once, and
+        // leaked ones turn the grid previews black)
+        if (g.tagName === 'VIDEO') {
+          try { g.pause(); g.removeAttribute('src'); g.load(); } catch (e) {}
+        }
+        g.remove();
+      });
+    }
+
+    // When stepping to a video with prev/next, put the grid preview INSIDE the lightbox
+    // player (same box, same corner radius / crop as the full video) and keep it playing
+    // until the full video is playing, then fade it out. A frozen snapshot of the preview's
+    // current frame is shown instantly so there is never a blank/black moment.
+    function showPreviewUntilReady(index) {
+      const targetItem = elements.items[index];
+      const player = videoPlayers.get(index);
+      const media = player && player.media;
+      if (!targetItem || !media || !media.parentElement) return;
+
+      // Full video already has a frame ready, nothing to cover
+      if (!media.error && media.readyState >= 2) return;
+
+      const trigger = elements.triggers[index];
+      const preview = trigger && trigger.querySelector('video.gallery-video-preview');
+      const src = preview && (preview.currentSrc || preview.getAttribute('src'));
+      if (!src) return;
+
+      const holder = media.parentElement; // the player's own video wrapper => same clipping
+      if (getComputedStyle(holder).position === 'static') holder.style.position = 'relative';
+
+      // Match the full video's box, crop and corners exactly
+      const cs = getComputedStyle(media);
+      const useMediaBox = media.offsetWidth > 20 && media.offsetHeight > 20;
+      const applyLook = (el) => {
+        Object.assign(el.style, {
+          position: 'absolute',
+          left: useMediaBox ? media.offsetLeft + 'px' : '0',
+          top: useMediaBox ? media.offsetTop + 'px' : '0',
+          width: useMediaBox ? media.offsetWidth + 'px' : '100%',
+          height: useMediaBox ? media.offsetHeight + 'px' : '100%',
+          objectFit: cs.objectFit && cs.objectFit !== 'fill' ? cs.objectFit : 'cover',
+          objectPosition: cs.objectPosition,
+          borderRadius: cs.borderRadius,
+          zIndex: '2',          // above the video, below Plyr controls
+          pointerEvents: 'none'
+        });
+        el.classList.add('lightbox-ghost');
+      };
+
+      // 1) Instant snapshot of the preview's current frame (no flash)
+      let snap = null;
+      if (preview.readyState >= 2 && preview.videoWidth) {
+        try {
+          snap = document.createElement('canvas');
+          snap.width = preview.videoWidth;
+          snap.height = preview.videoHeight;
+          snap.getContext('2d').drawImage(preview, 0, 0);
+          applyLook(snap);
+          holder.appendChild(snap);
+        } catch (e) { snap = null; }
+      }
+
+      // 2) Live preview that continues playing from the same moment
+      const ghost = document.createElement('video');
+      ghost.src = src;
+      ghost.muted = true;
+      ghost.loop = true;
+      ghost.playsInline = true;
+      ghost.setAttribute('muted', '');
+      applyLook(ghost);
+      ghost.style.opacity = snap ? '0' : '1';
+      ghost.style.transition = 'opacity .15s ease';
+      const startAt = preview.currentTime || 0;
+      ghost.addEventListener('loadedmetadata', () => {
+        try { ghost.currentTime = startAt; } catch (e) {}
+      }, { once: true });
+      ghost.addEventListener('playing', () => {
+        ghost.style.opacity = '1';
+        if (snap) setTimeout(() => snap && snap.remove(), 180);
+      }, { once: true });
+      holder.appendChild(ghost);
+      ghost.play().catch(() => {});
+
+      // 3) Swap to the full video once it is actually playing
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        media.removeEventListener('timeupdate', onFrame);
+        media.removeEventListener('playing', onFrame);
+        // Let the first real frame paint, then fade the preview out
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          ghost.style.opacity = '0';
+          if (snap) snap.style.opacity = '0';
+          setTimeout(() => {
+            try { ghost.pause(); ghost.removeAttribute('src'); ghost.load(); } catch (e) {}
+            ghost.remove();
+            if (snap) snap.remove();
+          }, 180);
+        }));
+      };
+      const onFrame = () => {
+        if (media.readyState >= 2 && media.currentTime > 0) finish();
+      };
+      media.addEventListener('timeupdate', onFrame);
+      media.addEventListener('playing', onFrame);
+      // Has a frame but never reports playing: swap anyway. If it never loads at all,
+      // the preview simply keeps playing until the next navigation.
+      setTimeout(() => { if (media.readyState >= 2 && !media.error) finish(); }, 3000);
+    }
+
+    // Scroll the lightbox (and any scrollable parent inside it) back to the top
+    function scrollLightboxToTop(item) {
+      const reset = () => {
+        let el = item;
+        while (el) {
+          if (el.scrollTop > 0) el.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+          if (el === container) break;
+          el = el.parentElement;
+        }
+        if (elements.wrapper && elements.wrapper.scrollTop > 0) {
+          elements.wrapper.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+        }
+        // If Lenis is driving a scroller INSIDE the lightbox, reset that too. (A page-level
+        // Lenis is deliberately left alone, or the grid behind the lightbox would jump.)
+        try {
+          if (typeof lenis !== 'undefined' && lenis.options) {
+            const w = lenis.options.wrapper;
+            if (w && w !== window && w !== document.documentElement && w !== document.body &&
+                (w === elements.wrapper || container.contains(w) || w.contains(item))) {
+              lenis.scrollTo(0, { immediate: true, force: true });
+            }
+          }
+        } catch (e) {}
+      };
+      reset();
+      requestAnimationFrame(reset); // again after the new item has laid out
+    }
+
+    function updateActiveItem(index, { withPreview = false } = {}) {
+      clearPreviewGhosts();
+      elements.items.forEach(item => item.classList.remove('is-active'));
+      elements.items[index].classList.add('is-active');
+      scrollLightboxToTop(elements.items[index]);
+
+      if (elements.counter.current) {
+        elements.counter.current.textContent = index + 1;
+      }
+
+      // Always update total counter to reflect current visible items
+      if (elements.counter.total) {
+        elements.counter.total.textContent = elements.items.length;
+      }
+
+      // Force update counters directly as backup
+      const currentCounterDirect = container.querySelector('[data-lightbox="counter-current"]');
+      const totalCounterDirect   = container.querySelector('[data-lightbox="counter-total"]');
+
+      if (currentCounterDirect) {
+        currentCounterDirect.textContent = index + 1;
+      }
+      if (totalCounterDirect) {
+        totalCounterDirect.textContent = elements.items.length;
+      }
+
+      // Handle video playback
+      videoPlayers.forEach((player, i) => {
+        if (i === index) {
+          // If this video errored at page load (e.g. throttled), reload it now that it's wanted
+          const media = player.media; // the underlying <video>
+          if (media && (media.error || media.networkState === 3)) {
+            try { media.load(); } catch (e) {}
+          }
+
+          // Start immediately (inside the tap, which iOS Safari requires), then retry shortly
+          // after in case the player wasn't ready yet
+          player.play().catch(() => {});
+          setTimeout(() => {
+            if (player.paused) player.play().catch(() => {});
+          }, 300);
+        } else {
+          // Pause other videos
+          player.pause();
+        }
+      });
+
+      if (withPreview) showPreviewUntilReady(index);
+    }
+
+    // ————————— CLICK TO OPEN ————————— //
+    elements.triggers.forEach((trigger, index) => {
+      const clickHandler = () => {
+        if (isAnimating) {
+          return;
+        }
+
+        isAnimating = true;
+        resetAnimationFlag(); // Start failsafe timer
+
+        // On start of open callback
+        onStart?.();
+
+        // Clear any running animations before starting new ones
+        mainTimeline.clear();
+        gsap.killTweensOf([
+          elements.wrapper,
+          elements.nav,
+          elements.triggerParents
+        ]);
+
+        const potentialElements = trigger.querySelectorAll('img, video');
+        let flipElement = Array.from(potentialElements).find(el => !el.classList.contains('w-condition-invisible'));
+        if (!flipElement && potentialElements.length > 0) {
+          flipElement = potentialElements[0]; // fallback
+        }
+
+        if (!flipElement) {
+          isAnimating = false;
+          return;
+        }
+
+        const state = Flip.getState(flipElement);
+
+        // Store the trigger's current height before the FLIP animation
+        // So the grid does not collapse
+        const triggerParentEl = trigger.closest('[data-lightbox="trigger-parent"]');
+        if (!triggerParentEl) {
+          isAnimating = false; // Reset flag to prevent getting stuck
+          return;
+        }
+        const triggerRect = triggerParentEl.getBoundingClientRect();
+        triggerParentEl.style.height = `${triggerRect.height}px`;
+
+        // Save element and parent that was clicked
+        triggerParentEl.setAttribute('data-lightbox', 'original-parent');
+        flipElement.setAttribute('data-lightbox', 'original');
+
+        // Set correct lightbox item to visible (using filtered index)
+        updateActiveItem(index);
+
+        // Start listening for clicks outside of lightbox after a delay
+        // This prevents immediate closing from the same click that opened it
+        setTimeout(() => {
+          if (elements.wrapper.classList.contains('is-active')) {
+            container.addEventListener('click', handleOutsideClick);
+          }
+        }, 100);
+
+        const tl = gsap.timeline({
+          onComplete: () => {
+            // On open callback
+            onOpen?.();
+
+            // Reset animation flag after open completes
+            clearTimeout(animationTimeout); // Clear failsafe timer
+            isAnimating = false;
+          }
+        });
+        elements.wrapper.classList.add('is-active');
+        const targetItem = elements.items[index];
+
+        // Enable pointer events on gallery items while lightbox is open
+        document.querySelectorAll('.lightbox-img__item').forEach(el => {
+          el.style.pointerEvents = 'auto';
+        });
+
+        // Hide the original image and video in the lightbox item
+        const lightboxImage = targetItem.querySelector('img');
+        if (lightboxImage) {
+          lightboxImage.style.display = 'none';
+        }
+        const lightboxVideo = targetItem.querySelector('.plyr_component');
+        if (lightboxVideo) {
+          lightboxVideo.style.display = 'none';
+        }
+
+        // Find and hide content elements (text, tags, etc.) that should fade in later
+        const lightboxContent = targetItem.querySelectorAll('.gallery_lightbox-content-wrap, .gallery-nest-link, .gallery_item-tags-wrao, .gallery-tags-group, .text-weight-bold, .margin-top');
+        gsap.set(lightboxContent, { autoAlpha: 0 });
+
+        // Fade out other grid items
+        elements.triggerParents.forEach(otherTriggerParent => {
+          if (otherTriggerParent !== triggerParentEl) {
+            gsap.to(otherTriggerParent, {
+              autoAlpha: 0,
+              duration: 0.4,
+              stagger: 0.02,
+              overwrite: true
+            });
+          }
+        });
+
+        // Flip clicked image into lightbox
+        if (!targetItem.contains(flipElement)) {
+          // FLIP animation now runs on every screen size. Set to false to go back to the
+          // old behaviour of skipping the scale-up on mobile/tablet (< 1024px).
+          const isMobileOrTablet = !FLIP_ON_MOBILE && window.innerWidth < 1024;
+
+          if (isMobileOrTablet) {
+            // On mobile/tablet: just hide the flip element and show the lightbox content immediately.
+            // visibility (not display:none) keeps the video laid out and decoded, so mobile
+            // Safari doesn't drop it and it is still there, playing, when the lightbox closes.
+            flipElement.style.visibility = 'hidden';
+
+            const isVideo = flipElement.tagName === 'VIDEO';
+
+            if (isVideo) {
+              const lightboxVideoEl = targetItem.querySelector('.plyr_component');
+              if (lightboxVideoEl) {
+                lightboxVideoEl.style.display = '';
+              }
+              // No scale-up here, so cover the player with the playing preview (inside the
+              // player, same crop/corners) until the full video is playing: no black square
+              showPreviewUntilReady(index);
+            } else {
+              const lightboxImageEl = targetItem.querySelector('img:not([data-lightbox="original"])');
+              if (lightboxImageEl) {
+                lightboxImageEl.style.display = '';
+              }
+            }
+          } else {
+            // Desktop: use FLIP animation
+            // Move element to lightbox container
+            targetItem.appendChild(flipElement);
+
+            // Set the final centered position BEFORE calling Flip.from()
+            // This ensures FLIP animates TO this position, not away from it
+            // Don't set width/height constraints - let FLIP handle the sizing naturally for seamless animation
+            flipElement.style.position = 'absolute';
+            flipElement.style.left = '50%';
+            flipElement.style.top = '50%';
+            flipElement.style.transform = 'translate(-50%, -50%)';
+
+            // Give images their full lightbox size up front. Thumbnails have small `sizes`
+            // (about 32vw), so left alone they stop short and then jump to the full size.
+            if (flipElement.tagName === 'IMG' && flipElement.naturalWidth) {
+              const ratio = flipElement.naturalWidth / flipElement.naturalHeight;
+              const fullWidth = lightboxImage?.srcset ? window.innerWidth : flipElement.naturalWidth;
+              const width = Math.min(fullWidth, targetItem.clientWidth, targetItem.clientHeight * ratio);
+              flipElement.style.width = `${width}px`;
+              flipElement.style.height = `${width / ratio}px`;
+            }
+
+            // Start loading the full image now (it is lazy and hidden)
+            if (lightboxImage) lightboxImage.loading = 'eager';
+            flipElement._openTl = tl;
+
+            tl.add(
+              Flip.from(state, {
+                targets: flipElement,
+                absolute: true,
+                duration: 0.6,
+                ease: "power2.inOut",
+                scale: true,
+                // Ensure image doesn't get orphaned during animation
+                onComplete: () => {
+                  // Check if the original element was a video or image and show the appropriate lightbox content
+                  const isVideo = flipElement.tagName === 'VIDEO';
+
+                  if (isVideo) {
+                    // Show the full video underneath, but keep the preview on top
+                    // until the full video has a frame on screen (prevents the black flash)
+                    const lightboxVideoEl = targetItem.querySelector('.plyr_component');
+                    if (lightboxVideoEl) {
+                      lightboxVideoEl.style.display = '';
+                      // Keep the full player invisible (no poster / black frame) until it is ready
+                      lightboxVideoEl.style.opacity = '0';
+                    }
+
+                    // Keep the preview video playing while we wait
+                    if (flipElement.paused) { flipElement.play().catch(() => {}); }
+
+                    const hidePreview = () => {
+                      if (lightboxVideoEl) lightboxVideoEl.style.opacity = '';
+                      // Only hide if the lightbox hasn't been closed in the meantime
+                      if (flipElement && flipElement.getAttribute('data-lightbox') === 'original') {
+                        flipElement.style.display = 'none';
+                      }
+                    };
+
+                    const player = videoPlayers.get(index);
+                    const media = player && player.media;
+
+                    if (!media) {
+                      hidePreview();
+                    } else {
+                      let done = false;
+                      const finish = () => {
+                        if (done) return;
+                        done = true;
+                        media.removeEventListener('timeupdate', onFrame);
+                        media.removeEventListener('playing', onFrame);
+                        // Two animation frames so the first video frame is actually painted
+                        requestAnimationFrame(() => requestAnimationFrame(hidePreview));
+                      };
+                      const onFrame = () => {
+                        if (media.readyState >= 2 && media.currentTime > 0) finish();
+                      };
+
+                      if (!media.paused && media.readyState >= 2 && media.currentTime > 0) {
+                        finish();
+                      } else {
+                        media.addEventListener('timeupdate', onFrame);
+                        media.addEventListener('playing', onFrame);
+                        // If the full video has a frame but never reports "playing", swap anyway.
+                        // If it hasn't loaded at all, keep the preview on screen (no black square);
+                        // the listeners above will swap as soon as it is playing.
+                        setTimeout(() => { if (media.readyState >= 2 && !media.error) finish(); }, 2000);
+                      }
+                    }
+                  } else {
+                    // Keep the thumbnail on screen until the full image is ready, then swap
+                    const lightboxImageEl = targetItem.querySelector('img:not([data-lightbox="original"])');
+                    lightboxImageEl?.decode().then(() => {
+                      // Skip if the lightbox was closed (or reopened) in the meantime
+                      if (flipElement._openTl !== tl || flipElement.getAttribute('data-lightbox') !== 'original') return;
+                      lightboxImageEl.style.display = '';
+                      flipElement.style.display = 'none';
+                    }).catch(() => {}); // failed to load: the thumbnail stays visible
+                  }
+                }
+              }), 0
+            );
+          }
+        }
+
+        // Animate in our navigation and background
+        // Use faster timing on mobile/tablet only when there's no FLIP animation there
+        const isMobileOrTablet = !FLIP_ON_MOBILE && window.innerWidth < 1024;
+        const contentDelay = isMobileOrTablet ? 0.1 : 0.65; // Much faster on mobile/tablet
+        const contentDuration = isMobileOrTablet ? 0.3 : 0.5; // Shorter duration on mobile/tablet
+
+        tl.to(elements.wrapper, {
+          backgroundColor: "rgba(14,5,102,0.95)",
+          duration: 0.6
+        }, 0)
+        .fromTo(elements.nav, {
+          autoAlpha: 0,
+          y: "1rem"
+        }, {
+          autoAlpha: 1,
+          y: "0rem",
+          duration: 0.6,
+          stagger: { each: 0.05, from: "center" }
+        }, 0.2)
+        // Fade in the lightbox content
+        .to(lightboxContent, {
+          autoAlpha: 1,
+          duration: contentDuration,
+          ease: "power2.out",
+          stagger: isMobileOrTablet ? 0.02 : 0.05
+        }, contentDelay);
+
+        // Add this timeline to our main timeline
+        mainTimeline.add(tl);
+      };
+
+      trigger.addEventListener('click', clickHandler);
+      eventListeners.push({ element: trigger, type: 'click', handler: clickHandler });
+    });
+
+    // ————————— NAV BUTTONS ————————— //
+    if (elements.buttons.next) {
+      const nextHandler = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const currentIndex = Array.from(elements.items).findIndex(item =>
+          item.classList.contains('is-active')
+        );
+        const nextIndex = (currentIndex + 1) % elements.items.length;
+        updateActiveItem(nextIndex, { withPreview: true });
+      };
+      elements.buttons.next.addEventListener('click', nextHandler);
+      eventListeners.push({ element: elements.buttons.next, type: 'click', handler: nextHandler });
+    }
+
+    if (elements.buttons.prev) {
+      const prevHandler = (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        const currentIndex = Array.from(elements.items).findIndex(item =>
+          item.classList.contains('is-active')
+        );
+        const prevIndex = (currentIndex - 1 + elements.items.length) % elements.items.length;
+        updateActiveItem(prevIndex, { withPreview: true });
+      };
+      elements.buttons.prev.addEventListener('click', prevHandler);
+      eventListeners.push({ element: elements.buttons.prev, type: 'click', handler: prevHandler });
+    }
+
+    if (elements.buttons.close) {
+      elements.buttons.close.addEventListener('click', closeLightbox);
+      eventListeners.push({ element: elements.buttons.close, type: 'click', handler: closeLightbox });
+    }
+
+    // ————————— KEYBOARD NAV ————————— //
+    const keyboardHandler = (event) => {
+      if (!elements.wrapper.classList.contains('is-active')) return;
+      switch (event.key) {
+        case 'Escape':
+          closeLightbox();
+          break;
+        case 'ArrowRight':
+          elements.buttons.next?.click();
+          break;
+        case 'ArrowLeft':
+          elements.buttons.prev?.click();
+          break;
+      }
+    };
+    document.addEventListener('keydown', keyboardHandler);
+    eventListeners.push({ element: document, type: 'keydown', handler: keyboardHandler });
+
+    // Return cleanup function (fault tolerant so one throw can't block the reinit)
+    return {
+      destroy: () => {
+        // Close lightbox if open
+        try {
+          if (elements.wrapper.classList.contains('is-active')) {
+            closeLightbox();
+          }
+        } catch (e) { console.warn('Lightbox close failed during destroy', e); }
+
+        // Remove all event listeners
+        eventListeners.forEach(({ element, type, handler }) => {
+          try { element.removeEventListener(type, handler); } catch (e) {}
+        });
+
+        // Destroy Plyr instances
+        videoPlayers.forEach(player => {
+          try { player.destroy(); } catch (e) {}
+        });
+        videoPlayers.clear();
+
+        // Clear animations
+        mainTimeline.clear();
+        gsap.killTweensOf([
+          elements.wrapper,
+          elements.nav,
+          elements.triggerParents,
+          elements.items
+        ]);
+      }
+    };
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    let lightboxInstances = new Map();
+
+    // Initialize lightboxes - now only for visible items
+    function initializeLightboxes() {
+      let wrappers = document.querySelectorAll("[data-gallery]");
+
+      wrappers.forEach((wrapper) => {
+        // If we already have an instance for this wrapper, destroy it first
+        if (lightboxInstances.has(wrapper)) {
+          try { lightboxInstances.get(wrapper).destroy(); } catch (e) {}
+        }
+
+        // Create new lightbox instance
+        const instance = createLightbox(wrapper, {
+          onStart: () => {
+            if (typeof lenis !== 'undefined') lenis.stop();
+          },
+          onOpen: () => {
+            if (typeof lenis !== 'undefined') lenis.stop();
+          },
+          onClose: () => {
+            if (typeof lenis !== 'undefined') lenis.start();
+          },
+          onCloseComplete: () => {
+            if (typeof lenis !== 'undefined') lenis.start();
+          }
+        });
+
+        lightboxInstances.set(wrapper, instance);
+      });
+    }
+
+    // Initial setup
+    initializeLightboxes();
+
+    // Simple function to reinitialize lightboxes
+    function reinitLightboxes() {
+      // Check for and fix any broken button structures before reinit
+      const brokenButtons = document.querySelectorAll('[data-lightbox="trigger"]:not(:has(img))');
+      brokenButtons.forEach(button => {
+        const parentItem = button.closest('.gallery-grid__item');
+        const orphanedImg = parentItem?.querySelector('img:not([data-lightbox="trigger"] img)');
+        if (orphanedImg) {
+          button.appendChild(orphanedImg);
+        }
+      });
+
+      // Find the grid, and then re-init the layout
+      const masonryGrid = document.querySelector('[data-masonry-list]');
+      if (masonryGrid && masonryGrid._masonry && typeof masonryGrid._masonry.recalc === 'function') {
+        masonryGrid._masonry.recalc();
+      }
+
+      // Destroy all existing lightbox instances
+      lightboxInstances.forEach((instance) => {
+        try { instance.destroy(); } catch (e) {}
+      });
+      lightboxInstances.clear();
+
+      // Small delay to ensure DOM is stable
+      setTimeout(() => {
+        initializeLightboxes();
+      }, 50);
+    }
+
+    // Rebuild the lightbox after Finsweet renders (pagination, filters, or the remaining
+    // slides loading in), so every thumbnail is matched to its slide. Every list is hooked
+    // because the grid and the slides are separate lists that can finish in either order.
+    let reinitTimer;
+    const scheduleReinit = (delay = 100) => {
+      clearTimeout(reinitTimer);
+      reinitTimer = setTimeout(() => {
+        // Rebuilding closes the lightbox, so wait if someone has it open
+        if (document.querySelector('[data-lightbox="wrapper"].is-active')) {
+          scheduleReinit(500);
+          return;
+        }
+        reinitLightboxes();
+      }, delay);
+    };
+
+    window.FinsweetAttributes = window.FinsweetAttributes || [];
+    window.FinsweetAttributes.push([
+      'list',
+      (listInstances) => {
+        listInstances.forEach((listInstance) => {
+          listInstance.addHook('afterRender', (items) => {
+            scheduleReinit();
+            return items; // Always return the items
+          });
+        });
+        scheduleReinit(); // catch anything rendered before these hooks were added
+      },
+    ]);
+  });
+})();
+
+
 
 
 // Page refresh on resize
