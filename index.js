@@ -452,6 +452,12 @@ gsap.ticker.lagSmoothing(0);
           z-index: 1100 !important;
         }
 
+        /* Match the preview's rounded corners. .plyr_component has them too, but it is
+           often taller than the video, so there they only round empty space */
+        [data-lightbox="item"] .plyr_embed {
+          border-radius: var(--border-radius);
+        }
+
         /* Make Plyr containers/control surfaces interactive */
         .plyr,
         .plyr__controls,
